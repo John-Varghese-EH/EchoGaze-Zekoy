@@ -4,7 +4,7 @@
   "private": true,
   "repository": {
     "type": "git",
-    "url": "https://github.com/John-Varghese-EH/EchoGaze-Zekoy-SVH.git"
+    "url": "https://github.com/John-Varghese-EH/EchoGaze-Zekoy.git"
   },
   "scripts": {
     "dev": "next dev",
@@ -27,5 +27,12 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.10",
     "tailwindcss": "^4"
+  },
+  "allowScripts": {
+    "@firebase/util@1.15.1": true,
+    "protobufjs@7.6.5": true,
+    "sharp@0.34.5": true,
+    "unrs-resolver@1.12.2": true,
+    "@parcel/watcher": false
   }
 }

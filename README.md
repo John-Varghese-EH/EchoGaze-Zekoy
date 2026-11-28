@@ -2,7 +2,7 @@
 
 > *Your gaze, echoed to those who care.*
 
-**Repository:** [John-Varghese-EH/EchoGaze-Zekoy-SVH](https://github.com/John-Varghese-EH/EchoGaze-Zekoy)
+**Repository:** [John-Varghese-EH/EchoGaze-Zekoy](https://github.com/John-Varghese-EH/EchoGaze-Zekoy)
 
 ---
 
@@ -14,7 +14,7 @@ Current medical-grade eye-tracking devices cost upwards of ₹8,00,000 and requi
 
 ---
 
-## Hackathon Judging Criteria Alignment
+## Key Design Principles
 
 ### 1. Presentation
 - **Intuitive UI/UX:** The Caregiver Dashboard and landing page are designed to be modern, accessible, and fast, featuring dynamic rendering to ensure a smooth, lag-free experience without blocking loading screens.

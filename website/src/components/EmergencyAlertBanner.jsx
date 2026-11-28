@@ -6,13 +6,15 @@ import { formatDistanceToNow } from "date-fns";
 export default function EmergencyAlertBanner({ emergencyData, onAcknowledge }) {
   const audioCtxRef = useRef(null);
 
+  const emergencyId = emergencyData?.id || null;
+
   useEffect(() => {
-    if (!emergencyData) return;
+    if (!emergencyId) return;
 
     // Play Web Audio siren sound for Caretaker Alert
     let interval;
     try {
-      if (!audioCtxRef.current) {
+      if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
         audioCtxRef.current = new (window.AudioContext || window.webkitAudioContext)();
       }
       const ctx = audioCtxRef.current;
@@ -21,6 +23,7 @@ export default function EmergencyAlertBanner({ emergencyData, onAcknowledge }) {
       }
 
       const playBeep = () => {
+        if (!ctx || ctx.state === "closed") return;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = "sine";
@@ -46,7 +49,15 @@ export default function EmergencyAlertBanner({ emergencyData, onAcknowledge }) {
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [emergencyData]);
+  }, [emergencyId]);
+
+  useEffect(() => {
+    return () => {
+      if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
+        audioCtxRef.current.close().catch(() => {});
+      }
+    };
+  }, []);
 
   if (!emergencyData) return null;
 

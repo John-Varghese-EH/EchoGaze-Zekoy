@@ -76,6 +76,20 @@ const createSampleCommands = () => {
   ];
 };
 
+const ACK_STORAGE_KEY = "echogaze_acked_emergencies";
+
+const loadAcknowledgedIds = () => {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = localStorage.getItem(ACK_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed) : new Set();
+  } catch {
+    return new Set();
+  }
+};
+
 export default function Dashboard() {
   const [activeTab, setActiveTab] = useState("overview");
   const { user, loading: authLoading } = useAuth();
@@ -85,13 +99,27 @@ export default function Dashboard() {
 
   // Active Emergency State
   const [activeEmergency, setActiveEmergency] = useState(null);
-  const [acknowledgedEmergencies, setAcknowledgedEmergencies] = useState(new Set());
+  const [acknowledgedEmergencies, setAcknowledgedEmergencies] = useState(loadAcknowledgedIds);
   const [isAdmin, setIsAdmin] = useState(false);
   const [assignedPatients, setAssignedPatients] = useState([]);
   const [patientStatuses, setPatientStatuses] = useState({});
   const [lastSeenNormalId, setLastSeenNormalId] = useState(null);
   const [demoCommands, setDemoCommands] = useState([]);
   const [demoMode, setDemoMode] = useState(false);
+
+  const acknowledgeEmergencyId = useCallback((id) => {
+    if (!id) return;
+    setAcknowledgedEmergencies((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      try {
+        const trimmed = Array.from(next).slice(-200);
+        localStorage.setItem(ACK_STORAGE_KEY, JSON.stringify(trimmed));
+      } catch {}
+      return next;
+    });
+  }, []);
 
   const { commands: liveCommands, loading: commandsLoading } = useCommands(assignedPatients, isAdmin);
   const commands = demoMode ? [...demoCommands, ...liveCommands] : liveCommands;
@@ -176,14 +204,15 @@ export default function Dashboard() {
       const unsub = onValue(
         usersRef,
         (snapshot) => {
-          if (snapshot.exists()) {
-            setAssignedPatients(Object.keys(snapshot.val()));
-          } else {
-            setAssignedPatients(["ECHO-001"]); // Fallback mock
-          }
+          const nextIds = snapshot.exists() ? Object.keys(snapshot.val()) : ["ECHO-001"];
+          setAssignedPatients((prev) =>
+            prev.length === nextIds.length && prev.every((id, i) => id === nextIds[i])
+              ? prev
+              : nextIds
+          );
         },
         () => {
-          setAssignedPatients(["ECHO-001"]);
+          setAssignedPatients((prev) => (prev.length === 1 && prev[0] === "ECHO-001" ? prev : ["ECHO-001"]));
         }
       );
       return () => unsub();
@@ -192,13 +221,14 @@ export default function Dashboard() {
     const unsubscribe = onValue(
       assignmentsRef,
       (snapshot) => {
-        if (snapshot.exists()) {
-          const data = snapshot.val();
-          const pIds = Object.keys(data).filter(k => data[k] === true);
-          setAssignedPatients(pIds);
-        } else {
-          setAssignedPatients([]);
-        }
+        const nextIds = snapshot.exists()
+          ? Object.keys(snapshot.val()).filter((k) => snapshot.val()[k] === true)
+          : [];
+        setAssignedPatients((prev) =>
+          prev.length === nextIds.length && prev.every((id, i) => id === nextIds[i])
+            ? prev
+            : nextIds
+        );
       },
       () => {
         setAssignedPatients([]);
@@ -221,15 +251,12 @@ export default function Dashboard() {
           if (snapshot.exists()) {
             const data = snapshot.val();
             const keys = Object.keys(data);
-            latestCmd = data[keys[0]];
+            latestCmd = { ...data[keys[0]], id: keys[0] };
             
-            if (latestCmd) {
-              latestCmd.id = keys[0];
-              if (latestCmd.status === "EMERGENCY" || latestCmd.category === "Emergency") {
-                status = "Emergency";
-              } else {
-                status = "Normal Request";
-              }
+            if (latestCmd.status === "EMERGENCY" || latestCmd.category === "Emergency") {
+              status = "Emergency";
+            } else {
+              status = "Normal Request";
             }
           }
           
@@ -247,12 +274,19 @@ export default function Dashboard() {
   }, [assignedPatients]);
 
   useEffect(() => {
+    const now = Date.now();
     const emergencyPatients = Object.values(patientStatuses).filter(
       (p) => p.status === "Emergency" && p.latestCmd?.id
     );
-    const unacknowledged = emergencyPatients.filter(
-      (p) => !acknowledgedEmergencies.has(p.latestCmd.id)
-    );
+    const unacknowledged = emergencyPatients.filter((p) => {
+      const cmd = p.latestCmd;
+      if (acknowledgedEmergencies.has(cmd.id)) return false;
+      // Ignore stale web-originated emergencies older than 5 minutes
+      if (cmd.timestamp && cmd.timestamp > 1000000000000 && now - cmd.timestamp > 5 * 60 * 1000) {
+        return false;
+      }
+      return true;
+    });
     
     if (unacknowledged.length > 0) {
       setActiveEmergency(unacknowledged[0].latestCmd);
@@ -306,7 +340,7 @@ export default function Dashboard() {
           emergencyData={activeEmergency}
           onAcknowledge={() => {
             if (activeEmergency) {
-              setAcknowledgedEmergencies(prev => new Set(prev).add(activeEmergency.id));
+              acknowledgeEmergencyId(activeEmergency.id);
               setActiveEmergency(null);
             }
           }}
@@ -384,7 +418,14 @@ export default function Dashboard() {
               {assignedPatients.length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
                   {assignedPatients.map(pId => {
-                    const statusData = patientStatuses[pId] || { status: "Stable" };
+                    const rawStatusData = patientStatuses[pId] || { status: "Stable" };
+                    const isAcked =
+                      rawStatusData.status === "Emergency" &&
+                      rawStatusData.latestCmd?.id &&
+                      acknowledgedEmergencies.has(rawStatusData.latestCmd.id);
+                    const statusData = isAcked
+                      ? { ...rawStatusData, status: "Stable" }
+                      : rawStatusData;
                     const bgColor = statusData.status === "Emergency" ? "bg-red-500/20 border-red-500/50" : 
                                     statusData.status === "Normal Request" ? "bg-yellow-500/20 border-yellow-500/50" : 
                                     "bg-green-500/10 border-green-500/30";
