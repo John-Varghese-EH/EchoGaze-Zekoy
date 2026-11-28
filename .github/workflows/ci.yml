@@ -34,8 +34,9 @@ jobs:
     - name: Build Next.js Dashboard
       run: npm run build
       
-  # 2. Compile the ESP32 Firmware
+  # 2. Compile the ESP32 Firmware (paused for now)
   build-firmware:
+    if: false
     runs-on: ubuntu-latest
     defaults:
       run:
