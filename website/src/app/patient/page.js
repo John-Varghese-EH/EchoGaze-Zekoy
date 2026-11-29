@@ -49,67 +49,13 @@ import {
   MousePointerClick,
   Settings
 } from "lucide-react";
-import { ref, push, set } from "firebase/database";
+import { ref, push, set, onValue, query, limitToLast } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { useAuth } from "@/hooks/useAuth";
+import { PATIENT_GRID_COLUMNS as SCROLLABLE_COLUMNS } from "@/lib/patient-grid";
 import ThemeToggle from "@/components/ThemeToggle";
 import SettingsModal from "@/components/SettingsModal";
-
-// Rich 4-Column Options List
-const SCROLLABLE_COLUMNS = [
-  // Column 1: Daily Needs
-  {
-    title: "Column 1: Essential Needs",
-    speakTitle: "Column 1: Essential Needs",
-    items: [
-      { id: "water", label: "Water 💧", Icon: Droplets, phrase: "I need water to drink", keywords: ["water", "drink", "thirst"] },
-      { id: "food", label: "Food 🍲", Icon: Utensils, phrase: "I am hungry and need food", keywords: ["food", "eat", "hungry"] },
-      { id: "medicine", label: "Medicine 💊", Icon: Pill, phrase: "I need my scheduled medicine", keywords: ["medicine", "pill", "meds"] },
-      { id: "washroom", label: "Washroom 🚾", Icon: Bath, phrase: "I need assistance going to the washroom", keywords: ["washroom", "toilet", "bathroom"] },
-      { id: "temp_up", label: "Warming Blanket 🧥", Icon: ShieldCheck, phrase: "Please cover me with a warm blanket", keywords: ["blanket", "warm", "cold"] },
-      { id: "temp_down", label: "Cool Air / Fan 🌀", Icon: Wind, phrase: "Please turn on the fan or cool air", keywords: ["fan", "cool", "air"] }
-    ]
-  },
-  // Column 2: Medical Symptoms
-  {
-    title: "Column 2: Medical & Symptoms",
-    speakTitle: "Column 2: Medical and Symptoms",
-    items: [
-      { id: "pain", label: "Pain Assistance 🩹", Icon: Bandage, phrase: "I am experiencing pain", keywords: ["pain", "hurt", "ache"] },
-      { id: "nurse", label: "Call Nurse 🩺", Icon: Stethoscope, phrase: "Please send the nurse immediately", keywords: ["nurse", "doctor", "assistance"] },
-      { id: "rest", label: "Rest / Sleep 😴", Icon: Moon, phrase: "I want to rest and sleep", keywords: ["sleep", "rest", "tired"] },
-      { id: "headache", label: "Headache 🧠", Icon: Brain, phrase: "I have a severe headache", keywords: ["headache", "head pain", "migraine"] },
-      { id: "breathing", label: "Shortness of Breath 🫁", Icon: Wind, phrase: "I am having difficulty breathing", keywords: ["breath", "breathing", "choke"] },
-      { id: "doctor", label: "Doctor Checkup 🩺", Icon: Stethoscope, phrase: "I need the doctor to check my vitals", keywords: ["doctor", "checkup", "vitals"] }
-    ]
-  },
-  // Column 3: Room Controls
-  {
-    title: "Column 3: Room & Bed Controls",
-    speakTitle: "Column 3: Room and Bed Controls",
-    items: [
-      { id: "bed_up", label: "Bed Head Up 🛌", Icon: BedDouble, phrase: "Please raise the head of my bed", keywords: ["raise bed", "bed up", "sit up"] },
-      { id: "bed_down", label: "Bed Flat 🛌", Icon: BedDouble, phrase: "Please lower my bed to flat position", keywords: ["lower bed", "bed down", "lay down"] },
-      { id: "light_toggle", label: "Toggle Lights 💡", Icon: Lightbulb, phrase: "Please turn the room lights on or off", keywords: ["light", "lights", "lamp"] },
-      { id: "tv_toggle", label: "Television 📺", Icon: Tv, phrase: "Please turn on the television", keywords: ["tv", "television", "channel"] },
-      { id: "window", label: "Open Window 🪟", Icon: Eye, phrase: "Please open or close the window", keywords: ["window", "blinds", "curtain"] },
-      { id: "music", label: "Play Music 🎵", Icon: Music, phrase: "Please play relaxing background music", keywords: ["music", "song", "audio"] }
-    ]
-  },
-  // Column 4: Quick Actions & Emergency
-  {
-    title: "Column 4: Social & SOS",
-    speakTitle: "Column 4: Social and Emergency SOS",
-    items: [
-      { id: "yes", label: "Yes / Agree 👍", Icon: ThumbsUp, phrase: "Yes, I agree", keywords: ["yes", "agree", "correct"] },
-      { id: "no", label: "No / Disagree 👎", Icon: ThumbsDown, phrase: "No, thank you", keywords: ["no", "disagree", "dont"] },
-      { id: "thanks", label: "Thank You 🙏", Icon: Heart, phrase: "Thank you so much", keywords: ["thanks", "thank you", "grateful"] },
-      { id: "family", label: "Call Family 👨‍👩‍👧‍👦", Icon: Users, phrase: "I would like to call my family", keywords: ["family", "call family", "parents"] },
-      { id: "phone", label: "Phone Call 📞", Icon: PhoneCall, phrase: "I need to make a phone call", keywords: ["phone", "call", "cell"] },
-      { id: "emergency", label: "EMERGENCY SOS 🚨", Icon: BellRing, phrase: "EMERGENCY: Immediate help needed!", keywords: ["emergency", "sos", "help"] }
-    ]
-  }
-];
+import Toast from "@/components/Toast";
 
 export default function PatientPage() {
   const { user } = useAuth();
@@ -136,6 +82,7 @@ export default function PatientPage() {
 
   // Emergency State
   const [isEmergencyActive, setIsEmergencyActive] = useState(false);
+  const [toast, setToast] = useState(null);
   const clickTimestampsRef = useRef([]);
   const audioCtxRef = useRef(null);
   const activeItemRef = useRef(null);
@@ -233,7 +180,8 @@ export default function PatientPage() {
         timestamp: Date.now(),
         phrase: itemData.phrase || "Emergency Triggered",
         label: itemData.label || "Emergency",
-        category: itemData.category || "General",
+        category: itemData.category || SCROLLABLE_COLUMNS[colIndex]?.category || "General",
+        emoji: itemData.emoji || (isEmergency ? "🚨" : "💬"),
         column: colIndex + 1,
         row: itemIndex + 1,
         patientId: user?.uid || "DEMO-PATIENT-304",
@@ -251,10 +199,24 @@ export default function PatientPage() {
           if (isEmergency) {
             const emergencyRef = ref(database, `users/${user.uid}/emergencies`);
             await set(push(emergencyRef), payload);
+          } else {
+            setToast({
+              type: "success",
+              message: `Sent to Caregiver: "${payload.phrase}"`,
+            });
           }
         } catch (err) {
           console.error("Firebase dispatch error:", err);
+          setToast({
+            type: "error",
+            message: "Failed to sync selection to caregiver dashboard.",
+          });
         }
+      } else if (!isEmergency) {
+        setToast({
+          type: "info",
+          message: `Selected (Local Mode): "${payload.phrase}"`,
+        });
       }
     },
     [user, colIndex, itemIndex, deviceCode]
@@ -377,6 +339,75 @@ export default function PatientPage() {
 
     return () => clearInterval(timer);
   }, [uiState, colIndex, isEmergencyActive, isSettingsOpen, scanIntervalMs]);
+
+  // Listen to live ESP32 hardware events (single_click / double_click / emergency_sos) via Firebase
+  const hardwareHandlerRef = useRef({
+    uiState,
+    colIndex,
+    handleSingleButtonPress,
+    playClickSound,
+    triggerBuzzer,
+    speakText,
+  });
+  useEffect(() => {
+    hardwareHandlerRef.current = {
+      uiState,
+      colIndex,
+      handleSingleButtonPress,
+      playClickSound,
+      triggerBuzzer,
+      speakText,
+    };
+  }, [uiState, colIndex, handleSingleButtonPress, playClickSound, triggerBuzzer, speakText]);
+
+  useEffect(() => {
+    if (!database || !deviceCode) return;
+    let isInitial = true;
+    let lastHandledId = null;
+
+    const hwRef = query(ref(database, `users/${deviceCode}/commands`), limitToLast(1));
+    const unsubscribe = onValue(
+      hwRef,
+      (snapshot) => {
+        if (!snapshot.exists()) {
+          isInitial = false;
+          return;
+        }
+        const data = snapshot.val();
+        const cmdId = Object.keys(data)[0];
+        const cmd = data[cmdId];
+
+        if (isInitial) {
+          isInitial = false;
+          lastHandledId = cmdId;
+          return;
+        }
+        if (!cmd || cmdId === lastHandledId) return;
+        lastHandledId = cmdId;
+
+        const h = hardwareHandlerRef.current;
+        if (cmd.event === "single_click") {
+          h.playClickSound();
+          setScanProgress(0);
+          if (h.uiState === "COLUMN_SCAN") {
+            setColIndex((prev) => (prev + 1) % SCROLLABLE_COLUMNS.length);
+          } else {
+            const maxItems = SCROLLABLE_COLUMNS[h.colIndex].items.length;
+            setItemIndex((prev) => (prev + 1) % maxItems);
+          }
+        } else if (cmd.event === "double_click") {
+          h.handleSingleButtonPress();
+        } else if (cmd.event === "emergency_sos") {
+          setIsEmergencyActive(true);
+          h.triggerBuzzer();
+          h.speakText("EMERGENCY ALERT ACTIVATED. CARETAKER HAS BEEN NOTIFIED.");
+        }
+      },
+      () => {}
+    );
+
+    return () => unsubscribe();
+  }, [deviceCode]);
 
   // Voice Command Processing
   const processVoiceTranscript = useCallback((rawTranscript) => {
@@ -515,10 +546,17 @@ export default function PatientPage() {
   return (
     <div
       onClick={registerClick}
-      className={`min-h-screen flex flex-col bg-echogaze-bg text-echogaze-text relative overflow-hidden select-none transition-colors duration-300 ${
+      className={`min-h-screen flex flex-col bg-[#08090C] text-[#F4F4F5] relative overflow-hidden select-none transition-colors duration-300 ${
         isEmergencyActive ? "ring-8 ring-red-500 animate-pulse" : ""
       }`}
     >
+      {toast && (
+        <Toast
+          type={toast.type}
+          message={toast.message}
+          onClose={() => setToast(null)}
+        />
+      )}
       {/* Emergency Overlay Banner */}
       {isEmergencyActive && (
         <div className="bg-red-600 text-white px-6 py-4 flex items-center justify-between z-50 animate-bounce shadow-2xl">
@@ -545,54 +583,57 @@ export default function PatientPage() {
         </div>
       )}
 
-      {/* Header Bar */}
-      <header className="px-4 sm:px-6 py-4 border-b border-echogaze-surface-hover glass flex flex-wrap items-center justify-between gap-3 z-10">
-        <div className="flex items-center gap-4">
+      {/* Header Bar (matches ESP32 Webserver Toolbar) */}
+      <header className="px-4 sm:px-8 py-3.5 border-b border-white/[0.07] bg-[#0A0B0F]/85 backdrop-blur-2xl flex flex-wrap items-center justify-between gap-3 z-10">
+        <div className="flex items-center gap-3.5">
           <button
             onClick={(e) => {
               e.stopPropagation();
               router.push("/dashboard");
             }}
-            className="p-2 rounded-xl bg-echogaze-surface hover:bg-echogaze-surface-hover text-echogaze-muted hover:text-white transition-colors"
+            className="p-2.5 rounded-xl bg-[#131418] hover:bg-[#1E2027] border border-[#1E2027] text-[#9498A2] hover:text-white transition-colors"
             title="Back to Admin Dashboard"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-4 h-4" />
           </button>
+          <div className="w-10 h-10 rounded-[14px] bg-[#C9A75C]/12 border border-[#C9A75C]/30 flex items-center justify-center shadow-[0_4px_12px_rgba(201,167,92,0.18)] shrink-0">
+            <Eye className="w-5 h-5 text-[#C9A75C]" />
+          </div>
           <div>
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-xl text-white tracking-tight">
+            <div className="flex items-center gap-2.5">
+              <span className="font-extrabold text-lg text-[#F4F4F5] tracking-tight">
                 EchoGaze
               </span>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-500/20 text-blue-400 border border-blue-500/30 flex items-center gap-1">
-                <MousePointerClick className="w-3.5 h-3.5" /> Code: {deviceCode}
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#C9A75C]/15 text-[#C9A75C] border border-[#C9A75C]/30 flex items-center gap-1">
+                <MousePointerClick className="w-3 h-3" /> {deviceCode}
               </span>
             </div>
-            <p className="text-xs text-echogaze-muted">
-              Auto Scanning: {(scanIntervalMs / 1000).toFixed(1)}s speed | Voice Readout: {voiceReadoutEnabled ? "ON" : "OFF"}
+            <p className="text-xs text-[#9498A2] font-semibold">
+              {uiState === "COLUMN_SCAN" ? "COLUMN SCAN Mode" : "ITEM SCAN Mode"} · {(scanIntervalMs / 1000).toFixed(1)}s · Voice {voiceReadoutEnabled ? "ON" : "OFF"}
             </p>
           </div>
         </div>
 
         {/* Controls, Settings & Theme */}
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3" onClick={(e) => e.stopPropagation()}>
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3" onClick={(e) => e.stopPropagation()}>
           <button
             onClick={toggleListening}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-all ${
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all border ${
               isListening
-                ? "bg-red-500/20 text-red-400 border border-red-500/40 animate-pulse"
-                : "bg-echogaze-surface/80 hover:bg-echogaze-surface-hover text-echogaze-muted"
+                ? "bg-red-500/20 text-red-400 border-red-500/40 animate-pulse"
+                : "bg-[#C9A75C]/14 text-[#C9A75C] border-[#C9A75C]/30 hover:bg-[#C9A75C]/20"
             }`}
           >
-            {isListening ? <Mic className="w-4 h-4 text-red-400 animate-bounce" /> : <MicOff className="w-4 h-4" />}
-            <span>{isListening ? "Voice ON" : "Enable Voice"}</span>
+            {isListening ? <Mic className="w-3.5 h-3.5 text-red-400 animate-bounce" /> : <MicOff className="w-3.5 h-3.5" />}
+            <span>{isListening ? "Voice: ON" : "Enable Voice"}</span>
           </button>
 
           <button
             onClick={() => setIsSettingsOpen(true)}
-            className="p-2.5 rounded-xl bg-echogaze-surface hover:bg-echogaze-surface-hover text-echogaze-muted hover:text-white border border-echogaze-surface-hover transition-colors flex items-center gap-1 text-xs font-semibold"
+            className="px-3.5 py-2 rounded-xl bg-[#131418] hover:bg-[#1E2027] text-[#F4F4F5] border border-[#1E2027] transition-colors flex items-center gap-1.5 text-xs font-bold"
             title="Open Settings"
           >
-            <Settings className="w-4 h-4" />
+            <Settings className="w-3.5 h-3.5 text-[#C9A75C]" />
             <span>Settings</span>
           </button>
 
@@ -603,7 +644,7 @@ export default function PatientPage() {
               e.stopPropagation();
               triggerEmergency();
             }}
-            className="bg-red-600/90 hover:bg-red-500 text-white font-bold px-4 py-2 rounded-xl shadow-lg flex items-center gap-2 transition-all active:scale-95"
+            className="bg-[#dc2626] hover:bg-[#ef4444] text-white font-extrabold text-xs px-4 py-2.5 rounded-xl shadow-[0_4px_16px_rgba(220,38,38,0.4)] flex items-center gap-1.5 transition-all active:scale-95"
             title="Press 4 times quickly or tap here for emergency"
           >
             <ShieldAlert className="w-4 h-4" />
@@ -614,56 +655,55 @@ export default function PatientPage() {
 
       {/* Voice Recognition Command Feed */}
       {lastSpeechCmd && (
-        <div className="bg-echogaze-surface/60 border-b border-echogaze-surface-hover px-6 py-1.5 text-center text-xs text-blue-400 flex items-center justify-center gap-2">
+        <div className="bg-[#C9A75C]/14 border-b border-[#C9A75C]/30 px-6 py-2 text-center text-xs text-[#C9A75C] flex items-center justify-center gap-2">
           <Sparkles className="w-3.5 h-3.5" />
-          <span>Voice Recognized: <strong>&quot;{lastSpeechCmd}&quot;</strong></span>
+          <span>Voice Heard: <strong>&quot;{lastSpeechCmd}&quot;</strong></span>
         </div>
       )}
 
-      {/* Main 4 Scrollable Columns Container */}
-      <main className="flex-1 p-6 flex flex-col justify-center max-w-7xl mx-auto w-full z-10 overflow-hidden">
+      {/* Main 4 Columns Workspace */}
+      <main className="flex-1 p-5 sm:px-8 sm:py-6 flex flex-col justify-center max-w-[1600px] mx-auto w-full z-10 overflow-hidden gap-4">
         
         {/* Navigation Status & Scanning Progress Bar */}
-        <div className="mb-4 space-y-2">
-          <div className="flex items-center justify-between">
+        <div className="space-y-2">
+          <div className="bg-[#131418] border border-[#1E2027] px-5 py-3 rounded-[14px] flex flex-wrap items-center justify-between gap-3 shadow-[0_4px_20px_rgba(0,0,0,0.2)]">
             <div className="flex items-center gap-3">
-              <div className="px-3.5 py-1.5 rounded-xl bg-echogaze-surface border border-echogaze-surface-hover text-sm font-semibold text-white flex items-center gap-2 shadow-sm">
-                <Grid className="w-4 h-4 text-blue-400" />
-                <span>
-                  State:{" "}
-                  <span className="text-blue-400 font-bold">
-                    {uiState === "COLUMN_SCAN" ? "COLUMN SCANNING (1-Tap to Zoom Column)" : `ZOOMED COLUMN ${colIndex + 1} (1-Tap to Select Item)`}
-                  </span>
-                </span>
-              </div>
-
+              <Grid className="w-4 h-4 text-[#C9A75C]" />
+              <span className="text-[13px] font-bold text-[#C9A75C]">
+                {uiState === "COLUMN_SCAN"
+                  ? `State: COLUMN_SCAN — scanning "${SCROLLABLE_COLUMNS[colIndex].title}" · tap to zoom`
+                  : `State: ITEM_SCAN — "${SCROLLABLE_COLUMNS[colIndex].title}" · tap to select "${SCROLLABLE_COLUMNS[colIndex].items[itemIndex].label}"`}
+              </span>
               {uiState === "ITEM_ZOOM" && (
                 <button
-                  onClick={handleSingleButtonLongHold}
-                  className="px-3 py-1.5 rounded-xl bg-echogaze-surface-hover hover:bg-blue-500/20 text-xs font-semibold text-echogaze-text flex items-center gap-1 transition-colors"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSingleButtonLongHold();
+                  }}
+                  className="px-3 py-1 rounded-lg bg-[#1E2027] hover:bg-[#C9A75C]/20 text-xs font-bold text-[#F4F4F5] flex items-center gap-1 transition-colors border border-white/10"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" /> Hold / Unzoom Column
+                  <ArrowLeft className="w-3 h-3" /> Back
                 </button>
               )}
             </div>
 
-            <div className="text-xs text-echogaze-muted flex items-center gap-2">
-              <Volume2 className="w-3.5 h-3.5 text-blue-400 animate-pulse" />
+            <div className="text-xs text-[#9498A2] font-semibold flex items-center gap-2">
+              <Volume2 className="w-3.5 h-3.5 text-[#C9A75C]" />
               <span>Voice Readout: {voiceReadoutEnabled ? "Active" : "Muted"}</span>
             </div>
           </div>
 
           {/* Auto-Scan Cycling Timer Progress Bar */}
-          <div className="w-full bg-echogaze-surface-hover h-1.5 rounded-full overflow-hidden">
+          <div className="w-full bg-[#1E2027] h-1.5 rounded-full overflow-hidden">
             <div
-              className="bg-gradient-to-r from-blue-500 to-indigo-500 h-full transition-all duration-75 ease-linear shadow-[0_0_10px_rgba(59,130,246,0.6)]"
+              className="bg-gradient-to-r from-[#C9A75C] to-[#9C7B3A] h-full transition-all duration-75 ease-linear shadow-[0_0_12px_rgba(201,167,92,0.6)]"
               style={{ width: `${scanProgress}%` }}
             />
           </div>
         </div>
 
-        {/* 4 Scrollable Columns */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 flex-1 items-stretch overflow-hidden">
+        {/* 4 Columns Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 flex-1 items-stretch overflow-hidden">
           {SCROLLABLE_COLUMNS.map((columnData, cIdx) => {
             const isColumnSelected = colIndex === cIdx;
 
@@ -676,33 +716,33 @@ export default function PatientPage() {
                     handleTouchBypassColumn(cIdx);
                   }
                 }}
-                className={`flex flex-col gap-4 p-4 rounded-2xl transition-all duration-300 cursor-pointer border relative overflow-hidden ${
+                className={`flex flex-col gap-3.5 p-[18px] rounded-[20px] transition-all duration-300 cursor-pointer border relative overflow-hidden bg-[#0A0B0F]/80 ${
                   isColumnSelected
                     ? uiState === "COLUMN_SCAN"
-                      ? "bg-echogaze-surface/80 border-blue-500 shadow-[0_0_30px_rgba(59,130,246,0.35)] ring-2 ring-blue-500 scale-[1.02]"
-                      : "bg-echogaze-surface/90 border-blue-500/60 shadow-xl"
-                    : "bg-echogaze-surface/30 border-echogaze-surface-hover opacity-65 hover:opacity-90"
+                      ? "border-[#C9A75C] shadow-[0_0_32px_rgba(201,167,92,0.3)] ring-2 ring-[#C9A75C] scale-[1.015] opacity-100"
+                      : "border-[#C9A75C]/70 shadow-xl opacity-100"
+                    : "border-[#1E2027] opacity-85 hover:opacity-100"
                 }`}
               >
                 {/* Column Header */}
-                <div className="flex items-center justify-between pb-2 border-b border-echogaze-surface-hover shrink-0">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-echogaze-muted flex items-center gap-1.5">
+                <div className="flex items-center justify-between pb-2.5 border-b border-[#1E2027] shrink-0">
+                  <span className="text-[11px] font-extrabold uppercase tracking-[0.1em] text-[#9498A2] flex items-center gap-2">
                     <span
-                      className={`w-2.5 h-2.5 rounded-full ${
-                        isColumnSelected ? "bg-blue-500 animate-ping" : "bg-echogaze-muted"
+                      className={`w-2 h-2 rounded-full ${
+                        isColumnSelected ? "bg-[#C9A75C] shadow-[0_0_8px_#C9A75C]" : "bg-[#9498A2]/40"
                       }`}
                     />
                     {columnData.title}
                   </span>
                   {isColumnSelected && uiState === "COLUMN_SCAN" && (
-                    <span className="text-xs font-bold text-blue-400 animate-pulse">
-                      Cycling Here
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#C9A75C]">
+                      Active
                     </span>
                   )}
                 </div>
 
-                {/* Scrollable Items List inside Column */}
-                <div className="flex-1 overflow-y-auto max-h-[60vh] space-y-3.5 pr-1 scrollbar-thin scroll-smooth">
+                {/* Items List inside Column */}
+                <div className="flex-1 overflow-y-auto max-h-[58vh] space-y-3.5 pr-1 scrollbar-thin scroll-smooth">
                   {columnData.items.map((item, rIdx) => {
                     const isItemHighlighted =
                       isColumnSelected && uiState === "ITEM_ZOOM" && itemIndex === rIdx;
@@ -716,29 +756,39 @@ export default function PatientPage() {
                           e.stopPropagation();
                           handleTouchBypassItem(cIdx, rIdx);
                         }}
-                        className={`p-4 rounded-xl flex items-center gap-3.5 transition-all duration-200 border cursor-pointer ${
+                        className={`p-4 rounded-[16px] flex items-center gap-3.5 transition-all duration-200 border cursor-pointer shadow-[0_2px_10px_rgba(0,0,0,0.12)] ${
                           isItemHighlighted
-                            ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white border-white ring-4 ring-blue-500 shadow-2xl scale-[1.03]"
+                            ? "bg-gradient-to-br from-[#C9A75C] to-[#9C7B3A] text-[#0a0a0a] border-white ring-2 ring-[#C9A75C] shadow-[0_0_32px_rgba(201,167,92,0.5)] scale-[1.03]"
                             : item.id === "emergency"
-                            ? "bg-red-950/40 border-red-500/40 text-red-200 hover:bg-red-900/50"
-                            : "bg-echogaze-surface/40 border-echogaze-surface-hover text-echogaze-text hover:bg-echogaze-surface/80"
+                            ? "bg-[#7f1d1d]/35 border-red-500/50 text-red-100 hover:bg-[#7f1d1d]/55"
+                            : "bg-[#1E2027]/50 border-[#1E2027] text-[#F4F4F5] hover:bg-[#1E2027]/80"
                         }`}
                       >
-                        <div className="p-3 rounded-xl bg-echogaze-surface/80 border border-echogaze-surface-hover shrink-0 text-blue-400 shadow-md">
+                        <div className={`w-11 h-11 rounded-xl border shrink-0 flex items-center justify-center ${
+                          isItemHighlighted
+                            ? "bg-black/15 border-black/15 text-[#0a0a0a]"
+                            : item.id === "emergency"
+                            ? "bg-[#131418] border-red-500/30 text-red-400"
+                            : "bg-[#131418] border-[#1E2027] text-[#C9A75C]"
+                        }`}>
                           <ItemIcon className="w-5 h-5" />
                         </div>
 
                         <div className="flex-1 min-w-0">
-                          <h3 className="font-bold text-sm md:text-base leading-tight truncate">
+                          <h3 className={`font-bold text-[15px] leading-tight truncate tracking-[-0.2px] ${
+                            isItemHighlighted ? "text-[#0a0a0a]" : "text-[#F4F4F5]"
+                          }`}>
                             {item.label}
                           </h3>
-                          <p className="text-xs text-echogaze-muted truncate mt-0.5">
+                          <p className={`text-xs truncate mt-0.5 ${
+                            isItemHighlighted ? "text-[#0a0a0a]/75" : "text-[#9498A2]"
+                          }`}>
                             {item.phrase}
                           </p>
                         </div>
 
                         {isItemHighlighted && (
-                          <ChevronRight className="w-5 h-5 text-blue-400 animate-bounce shrink-0" />
+                          <ChevronRight className="w-5 h-5 text-[#0a0a0a] shrink-0" />
                         )}
                       </div>
                     );
@@ -750,37 +800,80 @@ export default function PatientPage() {
         </div>
       </main>
 
-      {/* Footer Controls & 1-Button Input Simulation */}
-      <footer className="p-4 glass border-t border-echogaze-surface-hover flex flex-wrap items-center justify-between gap-4 z-10">
-        <div className="flex items-center gap-6 text-xs text-echogaze-muted">
-          <span className="flex items-center gap-1.5">
-            <kbd className="px-2 py-1 rounded bg-echogaze-surface border border-echogaze-surface-hover text-white font-mono">
-              Space / 1-Button Tap
-            </kbd>{" "}
+      {/* Footer Switch Console (matches ESP32 Webserver Action Bar) */}
+      <footer
+        onClick={(e) => e.stopPropagation()}
+        className="px-6 sm:px-8 py-3.5 bg-[#0A0B0F]/85 backdrop-blur-2xl border-t border-white/[0.07] flex flex-col gap-3 z-10"
+      >
+        <div className="text-xs text-[#9498A2] text-center flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+          <span>
+            <kbd className="font-mono text-[11px] font-bold bg-[#131418] border border-[#1E2027] text-[#C9A75C] px-2 py-0.5 rounded-md mr-1.5">
+              Space / Tap
+            </kbd>
             Select / Zoom
           </span>
-          <span className="flex items-center gap-1.5">
-            <kbd className="px-2 py-1 rounded bg-echogaze-surface border border-echogaze-surface-hover text-white font-mono">
+          <span>
+            <kbd className="font-mono text-[11px] font-bold bg-[#131418] border border-[#1E2027] text-[#C9A75C] px-2 py-0.5 rounded-md mr-1.5">
               Hold (&gt;1s) / Esc
-            </kbd>{" "}
-            Unzoom / Back
+            </kbd>
+            Back
           </span>
-          <span className="flex items-center gap-1.5">
-            <kbd className="px-2 py-1 rounded bg-echogaze-surface border border-echogaze-surface-hover text-white font-mono">
+          <span>
+            <kbd className="font-mono text-[11px] font-bold bg-[#131418] border border-[#1E2027] text-[#C9A75C] px-2 py-0.5 rounded-md mr-1.5">
               4x Taps
-            </kbd>{" "}
+            </kbd>
             Emergency SOS
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          <button
-            onClick={handleSingleButtonPress}
-            className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black px-8 py-2.5 rounded-xl shadow-xl hover:shadow-blue-500/30 transition-all active:scale-95 flex items-center gap-2"
-            title="Press this single button to select the currently highlighted option"
-          >
-            <span>ESP32 1-BUTTON PRESS ✓</span>
-          </button>
+        <div className="flex flex-wrap items-center justify-center gap-6 sm:gap-9">
+          {/* Circular Switch Button with Progress Ring */}
+          <div className="relative w-[72px] h-[72px] shrink-0">
+            <div
+              className="absolute inset-0 rounded-full transition-all duration-75"
+              style={{
+                background: `conic-gradient(#C9A75C ${scanProgress}%, #1E2027 0)`,
+              }}
+            />
+            <button
+              type="button"
+              onClick={handleSingleButtonPress}
+              className="absolute inset-1.5 rounded-full bg-[#131418] hover:bg-[#1E2027] border border-[#1E2027] text-[#F4F4F5] text-[10px] font-extrabold tracking-[0.06em] flex items-center justify-center active:scale-95 transition-all"
+              title="Press this single button to select or zoom"
+            >
+              SWITCH
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-1 text-xs text-[#9498A2] min-w-[200px]">
+            <div className="flex items-center justify-between gap-4">
+              <span>Scan position</span>
+              <strong className="text-[#F4F4F5]">
+                Col {colIndex + 1} · {uiState === "COLUMN_SCAN" ? "Column" : `Item ${itemIndex + 1}`}
+              </strong>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <span>Mode</span>
+              <strong className="text-[#C9A75C]">{uiState}</strong>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleSingleButtonPress}
+              className="px-6 py-3 rounded-[14px] bg-gradient-to-br from-[#C9A75C] to-[#9C7B3A] text-[#0a0a0a] font-extrabold text-xs shadow-[0_4px_16px_rgba(201,167,92,0.3)] hover:shadow-[0_6px_24px_rgba(201,167,92,0.45)] transition-all active:scale-95"
+            >
+              SELECT ✓
+            </button>
+            <button
+              type="button"
+              onClick={handleSingleButtonLongHold}
+              className="px-5 py-3 rounded-[14px] border border-[#1E2027] text-[#9498A2] hover:text-white hover:bg-[#1E2027]/50 font-extrabold text-xs transition-all active:scale-95"
+            >
+              BACK ↩
+            </button>
+          </div>
         </div>
       </footer>
 

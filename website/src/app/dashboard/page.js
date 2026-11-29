@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Database, Sparkles, BellRing, RotateCcw } from "lucide-react";
 import Sidebar from "@/components/Sidebar";
@@ -14,6 +14,7 @@ import Toast from "@/components/Toast";
 import { format } from "date-fns";
 import { ref, onValue, query, limitToLast } from "firebase/database";
 import { auth, database } from "@/lib/firebase";
+import { PATIENT_GRID_COLUMNS } from "@/lib/patient-grid";
 
 const createSampleCommands = () => {
   const now = Date.now();
@@ -105,7 +106,10 @@ export default function Dashboard() {
   const [patientStatuses, setPatientStatuses] = useState({});
   const [lastSeenNormalId, setLastSeenNormalId] = useState(null);
   const [demoCommands, setDemoCommands] = useState([]);
+  const [emulatedSelections, setEmulatedSelections] = useState([]);
   const [demoMode, setDemoMode] = useState(false);
+  const hardwareScanStateRef = useRef({});
+  const lastHandledCmdRef = useRef({});
 
   const acknowledgeEmergencyId = useCallback((id) => {
     if (!id) return;
@@ -122,7 +126,8 @@ export default function Dashboard() {
   }, []);
 
   const { commands: liveCommands, loading: commandsLoading } = useCommands(assignedPatients, isAdmin);
-  const commands = demoMode ? [...demoCommands, ...liveCommands] : liveCommands;
+  const baseCommands = demoMode ? [...demoCommands, ...liveCommands] : liveCommands;
+  const commands = emulatedSelections.length > 0 ? [...emulatedSelections, ...baseCommands] : baseCommands;
 
   const handleLoadSampleData = useCallback(() => {
     const samples = createSampleCommands();
@@ -240,29 +245,96 @@ export default function Dashboard() {
   useEffect(() => {
     if (!database || assignedPatients.length === 0) return;
     const unsubs = [];
-    
+    const initialSeen = new Set();
+
     assignedPatients.forEach(pId => {
+      if (!hardwareScanStateRef.current[pId]) {
+        hardwareScanStateRef.current[pId] = { mode: "COLUMN_SCAN", colIndex: 0, itemIndex: 0 };
+      }
+
       const pCommandsRef = query(ref(database, `users/${pId}/commands`), limitToLast(1));
       const u = onValue(
         pCommandsRef,
         (snapshot) => {
           let status = "Stable";
           let latestCmd = null;
+          let scanCursor = null;
+
           if (snapshot.exists()) {
             const data = snapshot.val();
             const keys = Object.keys(data);
-            latestCmd = { ...data[keys[0]], id: keys[0] };
-            
+            const cmdId = keys[0];
+            latestCmd = { ...data[cmdId], id: cmdId };
+
+            const isInitial = !initialSeen.has(pId);
+            initialSeen.add(pId);
+            const isNewCmd = !isInitial && lastHandledCmdRef.current[pId] !== cmdId;
+            lastHandledCmdRef.current[pId] = cmdId;
+
+            if (isNewCmd && (latestCmd.event === "single_click" || latestCmd.event === "double_click")) {
+              const scan = hardwareScanStateRef.current[pId];
+              const col = PATIENT_GRID_COLUMNS[scan.colIndex];
+
+              if (latestCmd.event === "single_click") {
+                if (scan.mode === "COLUMN_SCAN") {
+                  scan.colIndex = (scan.colIndex + 1) % PATIENT_GRID_COLUMNS.length;
+                  const nextCol = PATIENT_GRID_COLUMNS[scan.colIndex];
+                  scanCursor = `Scanning: ${nextCol.title}`;
+                } else {
+                  scan.itemIndex = (scan.itemIndex + 1) % col.items.length;
+                  const nextItem = col.items[scan.itemIndex];
+                  scanCursor = `Scanning: ${nextItem.label}`;
+                }
+              } else if (latestCmd.event === "double_click") {
+                if (scan.mode === "COLUMN_SCAN") {
+                  scan.mode = "ITEM_ZOOM";
+                  scan.itemIndex = 0;
+                  scanCursor = `Zoomed: ${col.title} → ${col.items[0].label}`;
+                } else {
+                  const selectedItem = col.items[scan.itemIndex];
+                  const isItemSos = selectedItem.id === "emergency";
+                  const resolvedCmd = {
+                    ...latestCmd,
+                    id: `${cmdId}_resolved`,
+                    event: selectedItem.id,
+                    phrase: selectedItem.phrase,
+                    label: selectedItem.label,
+                    emoji: selectedItem.emoji,
+                    category: isItemSos ? "Emergency" : col.category,
+                    status: isItemSos ? "EMERGENCY" : "COMPLETED",
+                    timestamp: Date.now(),
+                    device_id: latestCmd.device_id || pId,
+                  };
+
+                  latestCmd = resolvedCmd;
+                  setEmulatedSelections((prev) => [resolvedCmd, ...prev].slice(0, 50));
+
+                  // Reset scan state after selection
+                  scan.mode = "COLUMN_SCAN";
+                  scan.colIndex = 0;
+                  scan.itemIndex = 0;
+                  scanCursor = `Selected: ${selectedItem.label}`;
+                }
+              }
+            } else if (isNewCmd && (latestCmd.event === "selection" || latestCmd.event === "grid_selection")) {
+              hardwareScanStateRef.current[pId] = { mode: "COLUMN_SCAN", colIndex: 0, itemIndex: 0 };
+              scanCursor = `Selected: ${latestCmd.label || latestCmd.phrase || "Request"}`;
+            }
+
             if (latestCmd.status === "EMERGENCY" || latestCmd.category === "Emergency") {
               status = "Emergency";
             } else {
               status = "Normal Request";
             }
           }
-          
+
           setPatientStatuses(prev => ({
             ...prev,
-            [pId]: { status, latestCmd }
+            [pId]: {
+              status,
+              latestCmd,
+              scanCursor: scanCursor || prev[pId]?.scanCursor || null,
+            }
           }));
         },
         () => {}
@@ -298,20 +370,20 @@ export default function Dashboard() {
       (p) => p.status === "Normal Request" && p.latestCmd?.id
     );
     if (normalPatients.length > 0) {
-      const latestNormal = [...normalPatients].sort(
-        (a, b) => (b.latestCmd?.timestamp || 0) - (a.latestCmd?.timestamp || 0)
+      const latestNormal = [...normalPatients].sort((a, b) =>
+        b.latestCmd.id.localeCompare(a.latestCmd.id)
       )[0].latestCmd;
       
       // Use Firebase Push ID native chronological sorting to avoid timestamp bugs
       if (latestNormal.id !== lastSeenNormalId) {
         setLastSeenNormalId(latestNormal.id);
         
-        const rawPhrase = latestNormal.phrase || "assistance";
+        const rawPhrase = latestNormal.phrase || latestNormal.label || "assistance";
         const patientId = latestNormal.device_id || "Unknown";
         
         setToast({ 
           type: "info", 
-          message: `Patient ${patientId.substring(0, 8)} in Room 302 requested: "${rawPhrase}"` 
+          message: `Patient ${patientId.substring(0, 8)} requested: "${rawPhrase}"` 
         });
       }
     }
@@ -446,7 +518,18 @@ export default function Dashboard() {
                           </div>
                           <div className={`w-3 h-3 rounded-full shadow-[0_0_10px_currentColor] ${statusData.status === "Emergency" ? "bg-red-500 text-red-500 animate-pulse" : statusData.status === "Normal Request" ? "bg-yellow-500 text-yellow-500" : "bg-green-500 text-green-500"}`}></div>
                         </div>
-                        <div className="mt-6 flex items-center justify-between relative z-10 border-t border-white/5 pt-4">
+                        {statusData.latestCmd && (
+                          <p className="text-xs text-zinc-300/90 bg-black/30 border border-white/5 rounded-xl px-3 py-2 line-clamp-2 relative z-10">
+                            <span className="mr-1.5">{statusData.latestCmd.emoji || "💬"}</span>
+                            {statusData.latestCmd.phrase || statusData.latestCmd.label || statusData.latestCmd.event}
+                          </p>
+                        )}
+                        {statusData.scanCursor && (
+                          <p className="mt-2 text-[11px] font-mono text-blue-400/90 truncate relative z-10">
+                            {statusData.scanCursor}
+                          </p>
+                        )}
+                        <div className="mt-4 flex items-center justify-between relative z-10 border-t border-white/5 pt-4">
                           <p className={`text-sm font-semibold ${textColor} px-3 py-1.5 bg-black/40 rounded-lg backdrop-blur-md inline-flex items-center gap-2 border border-white/5 shadow-inner`}>
                             {statusData.status}
                           </p>

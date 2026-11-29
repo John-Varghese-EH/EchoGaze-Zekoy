@@ -81,11 +81,11 @@ export default function CommandFeed({ commands = [], loading = false }) {
               <div className="mt-1">
                 {isGrid ? (
                   <p className="text-zinc-300 text-sm leading-relaxed">
-                    <strong className="text-white">Patient Request:</strong> <span className="font-semibold text-blue-400">{phrase}</span>
+                    <strong className="text-white">Patient Request:</strong> <span className="font-semibold text-blue-400">{phrase || cmd.label || cmd.event || "Assistive Request"}</span>
                   </p>
                 ) : (
                   <p className={`text-sm leading-relaxed ${isEmergency ? "text-red-200 font-medium" : "text-zinc-300"}`}>
-                    {cmd.phrase}
+                    {cmd.phrase || cmd.label || cmd.event || "Assistive Command"}
                   </p>
                 )}
               </div>
