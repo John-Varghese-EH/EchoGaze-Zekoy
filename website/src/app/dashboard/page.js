@@ -78,16 +78,31 @@ const createSampleCommands = () => {
 };
 
 const ACK_STORAGE_KEY = "echogaze_acked_emergencies";
+const EMULATED_STORAGE_KEY = "echogaze_emulated_selections";
+const HANDLED_STORAGE_KEY = "echogaze_handled_commands";
+const DEMO_STORAGE_KEY = "echogaze_demo_commands";
 
-const loadAcknowledgedIds = () => {
+const loadStoredSet = (key) => {
   if (typeof window === "undefined") return new Set();
   try {
-    const raw = localStorage.getItem(ACK_STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? new Set(parsed) : new Set();
   } catch {
     return new Set();
+  }
+};
+
+const loadStoredArray = (key) => {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
   }
 };
 
@@ -100,16 +115,33 @@ export default function Dashboard() {
 
   // Active Emergency State
   const [activeEmergency, setActiveEmergency] = useState(null);
-  const [acknowledgedEmergencies, setAcknowledgedEmergencies] = useState(loadAcknowledgedIds);
+  const [acknowledgedEmergencies, setAcknowledgedEmergencies] = useState(() => loadStoredSet(ACK_STORAGE_KEY));
+  const [handledIds, setHandledIds] = useState(() => loadStoredSet(HANDLED_STORAGE_KEY));
   const [isAdmin, setIsAdmin] = useState(false);
   const [assignedPatients, setAssignedPatients] = useState([]);
   const [patientStatuses, setPatientStatuses] = useState({});
   const [lastSeenNormalId, setLastSeenNormalId] = useState(null);
-  const [demoCommands, setDemoCommands] = useState([]);
-  const [emulatedSelections, setEmulatedSelections] = useState([]);
-  const [demoMode, setDemoMode] = useState(false);
+  const [demoCommands, setDemoCommands] = useState(() => loadStoredArray(DEMO_STORAGE_KEY));
+  const [emulatedSelections, setEmulatedSelections] = useState(() => loadStoredArray(EMULATED_STORAGE_KEY));
+  const [demoMode, setDemoMode] = useState(() => loadStoredArray(DEMO_STORAGE_KEY).length > 0);
   const hardwareScanStateRef = useRef({});
   const lastHandledCmdRef = useRef({});
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EMULATED_STORAGE_KEY, JSON.stringify(emulatedSelections.slice(0, 50)));
+    } catch {}
+  }, [emulatedSelections]);
+
+  useEffect(() => {
+    try {
+      if (demoMode && demoCommands.length > 0) {
+        localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(demoCommands.slice(0, 50)));
+      } else {
+        localStorage.removeItem(DEMO_STORAGE_KEY);
+      }
+    } catch {}
+  }, [demoMode, demoCommands]);
 
   const acknowledgeEmergencyId = useCallback((id) => {
     if (!id) return;
@@ -118,16 +150,40 @@ export default function Dashboard() {
       const next = new Set(prev);
       next.add(id);
       try {
-        const trimmed = Array.from(next).slice(-200);
-        localStorage.setItem(ACK_STORAGE_KEY, JSON.stringify(trimmed));
+        localStorage.setItem(ACK_STORAGE_KEY, JSON.stringify(Array.from(next).slice(-200)));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const toggleHandledId = useCallback((id) => {
+    if (!id) return;
+    setHandledIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      try {
+        localStorage.setItem(HANDLED_STORAGE_KEY, JSON.stringify(Array.from(next).slice(-200)));
       } catch {}
       return next;
     });
   }, []);
 
   const { commands: liveCommands, loading: commandsLoading } = useCommands(assignedPatients, isAdmin);
-  const baseCommands = demoMode ? [...demoCommands, ...liveCommands] : liveCommands;
-  const commands = emulatedSelections.length > 0 ? [...emulatedSelections, ...baseCommands] : baseCommands;
+  const rawCommands = [
+    ...emulatedSelections,
+    ...(demoMode ? demoCommands : []),
+    ...liveCommands,
+  ];
+  const seenIds = new Set();
+  const commands = rawCommands.filter((cmd) => {
+    if (!cmd?.id || seenIds.has(cmd.id)) return false;
+    seenIds.add(cmd.id);
+    return true;
+  });
 
   const handleLoadSampleData = useCallback(() => {
     const samples = createSampleCommands();
@@ -169,6 +225,9 @@ export default function Dashboard() {
     setDemoCommands([]);
     setDemoMode(false);
     setActiveEmergency(null);
+    try {
+      localStorage.removeItem(DEMO_STORAGE_KEY);
+    } catch {}
     setToast({ type: "info", message: "Sample demo data cleared." });
   }, []);
 
@@ -549,7 +608,7 @@ export default function Dashboard() {
               <div className="group bg-zinc-900/40 backdrop-blur-xl border border-white/5 hover:border-white/10 rounded-3xl p-6 md:p-8 flex flex-col max-h-[700px] transition-all duration-700 relative overflow-hidden shadow-2xl">
                 <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[120%] h-[1px] bg-gradient-to-r from-transparent via-blue-500/20 to-transparent pointer-events-none group-hover:via-blue-500/50 transition-all duration-1000 group-hover:w-[150%]"></div>
                 <div className="absolute -top-24 -right-24 w-64 h-64 bg-blue-500/5 rounded-full blur-3xl pointer-events-none"></div>
-                <div className="flex justify-between items-center mb-8 relative z-10 border-b border-white/5 pb-4">
+                <div className="flex justify-between items-center mb-6 relative z-10 border-b border-white/5 pb-4">
                   <h2 className="text-lg font-semibold text-zinc-100 flex items-center gap-3 tracking-wide" style={{ fontFamily: "'Instrument Serif', serif" }}>
                     <span className="relative flex h-2.5 w-2.5">
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
@@ -562,8 +621,16 @@ export default function Dashboard() {
                       </span>
                     )}
                   </h2>
+                  <span className="text-xs font-mono text-zinc-400 bg-zinc-950/80 border border-white/10 px-2.5 py-1 rounded-lg">
+                    {commands.length} {commands.length === 1 ? "request" : "requests"}
+                  </span>
                 </div>
-                <CommandFeed commands={commands} loading={commandsLoading && !demoMode} />
+                <CommandFeed
+                  commands={commands}
+                  loading={commandsLoading && !demoMode}
+                  handledIds={handledIds}
+                  onToggleHandled={toggleHandledId}
+                />
               </div>
             </div>
           )}
