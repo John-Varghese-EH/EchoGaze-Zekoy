@@ -41,6 +41,8 @@ Current medical-grade eye-tracking devices cost upwards of ₹8,00,000 and requi
 
 ## System Architecture
 
+![EchoGaze Hardware and Network Architecture](docs/echogaze-architecture.png)
+
 ```
 +----------------+      +---------------------+      +----------------+
 | Patient Blink  | ---> | IR Sensor           | ---> | ESP32          |
